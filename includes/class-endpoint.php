@@ -409,6 +409,12 @@ class Endpoint {
 
 		$customer_licenses = $this->query_customer_licenses();
 		if ( !empty( $customer_licenses ) ) {
+
+			// collect the data for all licenses first, so that the grouping
+			// below does not depend on the order in which licenses are retrieved
+			$license_data_map = array();
+			$license_parents = array();
+
 			foreach ( $customer_licenses as $license_id ) {
 				$license = edd_software_licensing()->get_license( (int) $license_id );
 				if ( ! $license ) {
@@ -492,18 +498,36 @@ class Endpoint {
 					}
 				}
 
-				// move child licenses to parent
-				if ( ! empty( $license->parent ) && isset( $licenses[ $license->parent ]['key'] ) ) {
-					$children = ! empty( $licenses[$license->parent]['children'] ) ? $licenses[$license->parent]['children'] : array();
-					$children = $children + array( $license->ID => $license_data );
-					$licenses[$license->parent]['children'] = $children;
-				} else { // parent or regular
-					if (isset($licenses[$license->ID])) {
-						$licenses[$license->ID] = array_merge( $licenses[$license->ID], $license_data );
-					} else {
-						$licenses[$license->ID] = $license_data;
-					}
+				$license_data_map[ $license->ID ] = $license_data;
+				$license_parents[ $license->ID ]  = (int) $license->parent;
+			}
+
+			// determine which licenses are children of another license in the results
+			$child_license_parents = array();
+			foreach ( $license_data_map as $license_id => $license_data ) {
+				$parent_id = $license_parents[ $license_id ];
+				if ( ! empty( $parent_id ) && $parent_id !== $license_id && isset( $license_data_map[ $parent_id ] ) ) {
+					$child_license_parents[ $license_id ] = $parent_id;
 				}
+			}
+
+			// top level licenses: no parent license in the results
+			// (regular licenses, bundle parents and orphaned child licenses)
+			$nested_license_ids = array();
+			foreach ( $license_data_map as $license_id => $license_data ) {
+				if ( isset( $child_license_parents[ $license_id ] ) || isset( $nested_license_ids[ $license_id ] ) ) {
+					continue;
+				}
+				$licenses[ $license_id ] = $this->attach_child_licenses( $license_id, $license_data, $child_license_parents, $license_data_map, $nested_license_ids );
+			}
+
+			// licenses left without a place in the tree (e.g. a parent circle)
+			// are kept as top level licenses, so that no license gets lost
+			foreach ( $child_license_parents as $license_id => $parent_id ) {
+				if ( isset( $nested_license_ids[ $license_id ] ) ) {
+					continue;
+				}
+				$licenses[ $license_id ] = $license_data_map[ $license_id ];
 			}
 		}
 
@@ -519,6 +543,39 @@ class Endpoint {
 		$licenses = array_reverse( $licenses, true );
 
 		return $licenses;
+	}
+
+	/**
+	 * Attach the child licenses to the given license data, independent of
+	 * the order in which the licenses were retrieved.
+	 *
+	 * Child licenses whose parent is not part of the retrieved results are
+	 * kept as top level licenses by the caller, so that no license is lost.
+	 *
+	 * @param int   $license_id         ID of the license the children are attached to.
+	 * @param array $license_data       License data to attach the children to.
+	 * @param array $child_license_parents Map of child license IDs to their parent license IDs, consumed while attaching.
+	 * @param array $license_data_map   License data for all retrieved licenses, keyed by license ID.
+	 * @param array $nested_license_ids IDs of licenses attached as children, filled while attaching.
+	 *
+	 * @return array $license_data License data, including any child licenses.
+	 */
+	private function attach_child_licenses( $license_id, $license_data, &$child_license_parents, $license_data_map, &$nested_license_ids ) {
+		$children = array();
+		foreach ( $child_license_parents as $child_license_id => $child_parent_id ) {
+			if ( (int) $child_parent_id !== (int) $license_id ) {
+				continue;
+			}
+			unset( $child_license_parents[ $child_license_id ] );
+			$nested_license_ids[ $child_license_id ] = true;
+			$children[ $child_license_id ] = $this->attach_child_licenses( $child_license_id, $license_data_map[ $child_license_id ], $child_license_parents, $license_data_map, $nested_license_ids );
+		}
+
+		if ( ! empty( $children ) ) {
+			$license_data['children'] = $children;
+		}
+
+		return $license_data;
 	}
 
 	private function get_customer_subscriptions() {
