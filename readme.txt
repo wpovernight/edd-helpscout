@@ -4,7 +4,7 @@ Tags: easy-digital-downloads,edd,helpscout,support,help scout
 Requires at least: 5.0
 Tested up to: 6.1
 Requires PHP: 7.2
-Stable tag: 2.4.0
+Stable tag: 3.0.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -89,6 +89,10 @@ Make sure the "Secret Key" setting for your Help Scout application matches the v
 3. Subscriptions with status and links to the store
 
 == Changelog ==
+
+= 3.0.0 =
+
+- Fix: keep child licenses grouped under their bundle after a bundle upgrade, independent of the license IDs.
 
 = 2.4.0 =
 
